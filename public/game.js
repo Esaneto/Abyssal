@@ -1675,6 +1675,7 @@ let diveReport=null,diveStats={damageDealt:0,monstersKilled:0,energyCollected:0}
 let diveEntryTiming=null;
 function startGame(resumingDeploy=false){
  if((onlineMode&&onlineRoomMode!=='coop')||(!onlineMode&&requestedRunMode!=='classic'))return;
+ window.dispatchEvent(new CustomEvent('abyssal-new-dive'));
  diveEntryTiming={started:performance.now(),mode:onlineMode?'online':'solo',setupMs:0};
  window.AbyssalAudio?.stopEffects();startAmbientMusic();
  soloRunIdentity=onlineMode?null:{id:'solo-'+(globalThis.crypto?.randomUUID?.()||Date.now()+'-'+Math.random().toString(36).slice(2)),key:adaptationAccountKey()};
@@ -5234,16 +5235,19 @@ function setReviveMessage(message){const node=$('reviveAdMessage');if(node)node.
 function prepareForH5Ad(){window.AbyssalAudio?.setMuted(true);}
 function resumeAfterH5Ad(){window.AbyssalAudio?.setMuted(false);last=performance.now();}
 async function resumeAfterRewardedRevive(ticket){
+ if(gameState!=='over'||!player)return;
+ const divePlayer=player;
  if(onlineMode){window.AbyssalOnline?.revivePlayer?.(ticket);return;}
  if(ticket){const result=await window.AbyssalOnline?.adMobRequest?.('admob-solo-revive',{ticket});if(!result?.ok){setReviveMessage('Não foi possível confirmar a ressurreição.');return;}}
- if(!player){setReviveMessage('Não foi possível recuperar este mergulho.');return;}
+ if(gameState!=='over'||player!==divePlayer)return;
+ if(ticket)window.dispatchEvent(new CustomEvent('abyssal-admob-solo-claimed'));
  hp=maxHp;player.invuln=3;gameState='playing';$('gameOverScreen').hidden=true;$('hud').hidden=false;$('pauseBtn').hidden=false;setMobileGameActive(true);setReviveMessage('Ressurreição concluída! Nível e habilidades preservados.');updateHud();last=performance.now();
 }
 $('reviveWithAdBtn')?.addEventListener('click',()=>{
  const button=$('reviveWithAdBtn');if(!button)return;
  if(typeof window.adBreak!=='function'){setReviveMessage('Anúncio recompensado indisponível neste momento. Tente novamente mais tarde.');return;}
- button.disabled=true;setReviveMessage('Carregando anúncio recompensado…');let requested=false;
- try{window.adBreak({type:'reward',name:'abyssal-revive',beforeAd:prepareForH5Ad,afterAd:resumeAfterH5Ad,beforeReward:showAd=>{if(typeof showAd==='function')showAd();},adViewed:ticket=>{if(requested)return;requested=true;resumeAfterRewardedRevive(ticket);},adDismissed:()=>{if(!requested)setReviveMessage('O anúncio foi fechado antes da recompensa.');button.disabled=false;},adBreakDone:()=>{button.disabled=false;if(!requested)setReviveMessage('Nenhuma recompensa foi confirmada pelo anúncio.');}});}
+ button.disabled=true;setReviveMessage('Carregando anúncio recompensado…');let requested=false;const divePlayer=player;
+ try{window.adBreak({type:'reward',name:'abyssal-revive',beforeAd:prepareForH5Ad,afterAd:resumeAfterH5Ad,beforeReward:showAd=>{if(typeof showAd==='function')showAd();},adViewed:ticket=>{if(requested||gameState!=='over'||player!==divePlayer)return;requested=true;resumeAfterRewardedRevive(ticket);},adDismissed:()=>{if(!requested)setReviveMessage('O anúncio foi fechado antes da recompensa.');button.disabled=false;},adBreakDone:info=>{button.disabled=false;if(!requested)setReviveMessage(info?.breakStatus==='verificationPending'?'O Google ainda está confirmando. Toque de novo para conferir, sem assistir a outro anúncio.':'Nenhuma recompensa foi confirmada pelo anúncio.');}});}
  catch(error){console.warn('Falha ao iniciar anúncio de ressurreição:',error);button.disabled=false;setReviveMessage('Não foi possível abrir o anúncio agora.');}
 });
 window.addEventListener('abyssal-revive-result',event=>{
@@ -5562,7 +5566,7 @@ function requestWheelSpin(){
  if(!window.AbyssalOnline?.isAuthenticated()){$('wheelScreen').hidden=true;showToast('ENTRE NA CONTA PARA RECEBER RECOMPENSAS');window.AbyssalOnline?.openLogin();return;}
  if(typeof window.adBreak!=='function'){$('wheelMessage').textContent='Anúncios premiados ainda não estão ativos nesta versão. Use “Testar giro” para ver a animação sem ganhar energia.';showToast('ANÚNCIO PREMIADO AINDA NÃO CONFIGURADO');return;}
  let requested=false;wheelBusy=true;$('spinWheelBtn').disabled=true;if($('testWheelBtn'))$('testWheelBtn').disabled=true;
- try{window.adBreak({type:'reward',name:'abyssal-wheel',beforeAd:prepareForH5Ad,beforeReward:showAd=>{if(typeof showAd==='function')showAd();},adViewed:ticket=>{if(requested)return;requested=true;window.AbyssalOnline.spinWheel(ticket);},adDismissed:()=>{wheelBusy=false;refreshWheelDailyDisplay();if($('testWheelBtn'))$('testWheelBtn').disabled=false;$('wheelMessage').textContent='O anúncio foi fechado antes de concluir. Nenhuma recompensa foi entregue.';},afterAd:resumeAfterH5Ad,adBreakDone:info=>{if(!requested){wheelBusy=false;refreshWheelDailyDisplay();if($('testWheelBtn'))$('testWheelBtn').disabled=false;$('wheelMessage').textContent=info?.breakStatus==='verificationPending'?'Anúncio concluído. A confirmação do Google ainda está pendente.':'Nenhum giro consumido. Anúncio indisponível ou não confirmado.';}}});}catch(e){wheelBusy=false;refreshWheelDailyDisplay();if($('testWheelBtn'))$('testWheelBtn').disabled=false;$('wheelMessage').textContent='Não foi possível abrir o anúncio. Verifique a integração do AdSense H5.';}
+ try{window.adBreak({type:'reward',name:'abyssal-wheel',beforeAd:prepareForH5Ad,beforeReward:showAd=>{if(typeof showAd==='function')showAd();},adViewed:ticket=>{if(requested)return;requested=true;window.AbyssalOnline.spinWheel(ticket);},adDismissed:()=>{wheelBusy=false;refreshWheelDailyDisplay();if($('testWheelBtn'))$('testWheelBtn').disabled=false;$('wheelMessage').textContent='O anúncio foi fechado antes de concluir. Nenhuma recompensa foi entregue.';},afterAd:resumeAfterH5Ad,adBreakDone:info=>{if(!requested){wheelBusy=false;refreshWheelDailyDisplay();if($('testWheelBtn'))$('testWheelBtn').disabled=false;$('wheelMessage').textContent=info?.breakStatus==='verificationPending'?'O Google ainda está confirmando. Toque de novo para conferir, sem assistir a outro anúncio.':'Nenhum giro consumido. Anúncio indisponível ou não confirmado.';}}});}catch(e){wheelBusy=false;refreshWheelDailyDisplay();if($('testWheelBtn'))$('testWheelBtn').disabled=false;$('wheelMessage').textContent='Não foi possível abrir o anúncio. Verifique a integração do AdSense H5.';}
 }
 function weightedWheelPrize(){const n=Math.random()*100;if(n<40)return 20;if(n<70)return 50;if(n<88)return 100;if(n<96)return 300;if(n<99.9)return 600;return 1000;}
  function openOriginalWheel(){ $('wheelScreen').hidden=false;window.AbyssalOnline?.refreshAccount?.();refreshWheelDailyDisplay();drawWheel();if(!wheelBusy)$('wheelMessage').textContent='Gire para ganhar energia!'; }

@@ -79,13 +79,19 @@ function tokenUser(users,token) {
 function hasPurchaseResponsibilityAcceptance(user) {
  return Boolean(user&&user.purchaseResponsibilityAcceptedVersion===TERMS_VERSION&&user.purchaseResponsibilityAcceptedAt);
 }
-function checkoutPublicOrigin() {
- const configured=String(process.env.PUBLIC_BASE_URL||'https://abyssal-ej5j.onrender.com').trim();
+function checkoutPublicOrigin(env=process.env) {
+ const configured=String(env.PUBLIC_BASE_URL||'https://abyssal-ej5j.onrender.com').trim();
  try { const url=new URL(configured); if(url.protocol==='https:'&&!url.username&&!url.password)return url.origin; } catch {}
  return null;
 }
-function liveSalesReady() {
- return process.env.STRIPE_CHECKOUT_ENABLED!=='false'&&/^(sk|rk)_(test|live)_[A-Za-z0-9]+$/.test(String(process.env.STRIPE_SECRET_KEY||'').trim())&&Boolean(checkoutPublicOrigin());
+function liveSalesReady(pool,env=process.env) {
+ const key=String(env.STRIPE_SECRET_KEY||'').trim();
+ const match=/^(?:sk|rk)_(test|live)_[A-Za-z0-9]+$/.exec(key);
+ const webhook=String(env.STRIPE_WEBHOOK_SECRET||'').trim();
+ if(env.STRIPE_CHECKOUT_ENABLED==='false'||!match||!/^whsec_\S+$/.test(webhook)||!checkoutPublicOrigin(env))return false;
+ // Never charge real money if checkout can only save orders in local files or
+ // if the return URL would fall back to the previous hosting provider.
+ return match[1]!=='live'||Boolean(pool&&String(env.PUBLIC_BASE_URL||'').trim());
 }
 
 const PLAY_PACKAGE='com.esaneto.abyssal';
@@ -252,12 +258,12 @@ function registerPaymentRoutes(options) {
   }
  });
 
- app.get('/api/payments/catalog',(_req,res)=>{res.json({currency:{brl:'BRL'},rates:{brl:1},testOnly:[],predatorySkins:['saltcroc','blackcaiman','reefshark','hammerhead','abysscroc','armoredgator'],bossBundle:{skins:BOSS_SKINS,brl:BOSS_BUNDLE_BRL},liveEnabled:liveSalesReady()});});
+ app.get('/api/payments/catalog',(_req,res)=>{res.json({currency:{brl:'BRL'},rates:{brl:1},testOnly:[],predatorySkins:['saltcroc','blackcaiman','reefshark','hammerhead','abysscroc','armoredgator'],bossBundle:{skins:BOSS_SKINS,brl:BOSS_BUNDLE_BRL},liveEnabled:liveSalesReady(getPool())});});
  app.post('/api/payments/checkout',jsonParser,async(req,res)=>{
   try{
    const secret=String(process.env.STRIPE_SECRET_KEY||'').trim();
    const publicOrigin=checkoutPublicOrigin();
-   if(!liveSalesReady()||!publicOrigin)return res.status(503).json({ok:false,message:'Pagamentos temporariamente indisponíveis.'});
+   if(!liveSalesReady(getPool())||!publicOrigin)return res.status(503).json({ok:false,message:'Pagamentos temporariamente indisponíveis.'});
    const auth=String(req.headers.authorization||''),token=auth.startsWith('Bearer ')?auth.slice(7):'';
    const account=tokenUser(getUsers(),token);
    if(!account)return res.status(401).json({ok:false,message:'Entre na sua conta para comprar.'});
@@ -359,7 +365,7 @@ function registerPaymentRoutes(options) {
  });
  app.post('/api/payments/webhook',rawParser,async(req,res)=>{
   try{
-   const secret=process.env.STRIPE_WEBHOOK_SECRET;
+   const secret=String(process.env.STRIPE_WEBHOOK_SECRET||'').trim();
    if(!secret||!verifyStripeSignature(req.body,req.headers['stripe-signature'],secret))return res.status(400).send('Invalid Stripe signature');
    const event=JSON.parse(req.body.toString('utf8'));
    if(Boolean(event.livemode)!==/^(sk|rk)_live_/.test(String(process.env.STRIPE_SECRET_KEY||'')))return res.status(400).send('Stripe mode mismatch');
